@@ -50,8 +50,37 @@ app.use(helmet({
 }));
 
 // CORS Configuration
+
+// CORS Configuration
+const allowedOrigins = [
+  CLIENT_URL,
+  'https://tech-bazzar-1.vercel.app',
+  'http://localhost:5173',
+  'http://localhost:4173'
+];
+
 app.use(cors({
-  origin: [CLIENT_URL, 'http://localhost:5173', 'http://localhost:4173'],
+  origin: (origin, callback) => {
+    // Allow requests without an Origin header (health checks, server-to-server)
+    if (!origin) {
+      return callback(null, true);
+    }
+
+    // Allow configured production and local origins
+    if (allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    // Allow Vercel preview deployments for this project only
+    const isVercelPreview =
+      /^https:\/\/tech-bazzar-1-[a-z0-9-]+\.vercel\.app$/.test(origin);
+
+    if (isVercelPreview) {
+      return callback(null, true);
+    }
+
+    return callback(new Error(`CORS blocked origin: ${origin}`));
+  },
   credentials: true
 }));
 
