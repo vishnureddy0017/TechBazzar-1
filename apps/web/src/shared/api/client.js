@@ -3,7 +3,11 @@
  * Automatically handles credentials, JSON parsing, and consistent { data, error } responses.
  */
 
-const BASE_URL = '/api';
+const API_URL = import.meta.env.VITE_API_URL?.replace(/\/+$/, '');
+
+const BASE_URL = API_URL
+  ? `${API_URL}/api`
+  : '/api';
 
 export async function apiClient(endpoint, { method = 'GET', body, headers = {}, ...options } = {}) {
   const config = {
