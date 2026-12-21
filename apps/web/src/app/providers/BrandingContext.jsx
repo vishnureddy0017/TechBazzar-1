@@ -91,7 +91,9 @@ export function BrandingProvider({ children }) {
   const fetchBranding = useCallback(async () => {
     try {
       setIsLoading(true);
-      const res = await fetch('/api/branding');
+      const API_URL = import.meta.env.VITE_API_URL?.replace(/\/+$/, '');
+      const res = await fetch(`${API_URL}/api/branding`, {
+      credentials: 'include'});
       if (res.ok) {
         const json = await res.json();
         if (json.data) {
