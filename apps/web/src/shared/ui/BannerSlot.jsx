@@ -1,8 +1,13 @@
+
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, ExternalLink, Tag } from 'lucide-react';
 import { useStore } from '@app/providers/StoreContext';
 import useToastStore from '@shared/store/toastStore';
+
+// Backend API configuration
+const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const API_BASE_URL = API_URL ? `${API_URL}/api` : '/api';
 
 function getBannerSessionId() {
   try {
@@ -22,6 +27,7 @@ export default function BannerSlot({ slot, className = '' }) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [loading, setLoading] = useState(true);
+
   const navigate = useNavigate();
   const { setAppliedCoupon, cartSubtotal, mode } = useStore();
   const addToast = useToastStore((s) => s.addToast);
@@ -35,12 +41,20 @@ export default function BannerSlot({ slot, className = '' }) {
   // Fetch banners for this slot
   useEffect(() => {
     let isMounted = true;
+
     async function loadBanners() {
       try {
-        const API_URL = import.meta.env.VITE_API_URL?.replace(/\/+$/, '');
-        const res = await fetch(`${API_URL}/api/banners?slot=${encodeURIComponent(slot)}`,
-                                { credentials: 'include' });
+        const res = await fetch(
+          `${API_BASE_URL}/banners?slot=${encodeURIComponent(slot)}`,
+          { credentials: 'include' }
+        );
+
+        if (!res.ok) {
+          throw new Error(`Banner request failed: ${res.status}`);
+        }
+
         const json = await res.json();
+
         if (isMounted && json.data) {
           setBanners(json.data);
         }
@@ -50,15 +64,23 @@ export default function BannerSlot({ slot, className = '' }) {
         if (isMounted) setLoading(false);
       }
     }
+
     loadBanners();
-    return () => { isMounted = false; };
+
+    return () => {
+      isMounted = false;
+    };
   }, [slot]);
 
   // Track impressions when banner is 50% visible in viewport
   useEffect(() => {
     if (!banners.length || !containerRef.current) return;
+
     const currentBanner = banners[currentIndex];
-    if (!currentBanner || trackedImpressions.current.has(currentBanner.id)) return;
+
+    if (!currentBanner || trackedImpressions.current.has(currentBanner.id)) {
+      return;
+    }
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -66,10 +88,17 @@ export default function BannerSlot({ slot, className = '' }) {
           if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
             if (!trackedImpressions.current.has(currentBanner.id)) {
               trackedImpressions.current.add(currentBanner.id);
-              fetch(`/api/banners/${currentBanner.id}/impression`, {
-                method: 'POST',
-                headers: { 'x-session-id': getBannerSessionId() }
-              }).catch(() => {});
+
+              fetch(
+                `${API_BASE_URL}/banners/${currentBanner.id}/impression`,
+                {
+                  method: 'POST',
+                  credentials: 'include',
+                  headers: {
+                    'x-session-id': getBannerSessionId()
+                  }
+                }
+              ).catch(() => {});
             }
           }
         });
@@ -78,15 +107,18 @@ export default function BannerSlot({ slot, className = '' }) {
     );
 
     observer.observe(containerRef.current);
+
     return () => observer.disconnect();
   }, [banners, currentIndex]);
 
-  // Auto-advance carousel every 5s if 2+ banners, paused on hover/touch
+  // Auto-advance carousel every 5 seconds
   useEffect(() => {
     if (banners.length <= 1 || isPaused) return;
 
-    // Check prefers-reduced-motion
-    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const prefersReducedMotion = window.matchMedia(
+      '(prefers-reduced-motion: reduce)'
+    ).matches;
+
     if (prefersReducedMotion) return;
 
     timerRef.current = setInterval(() => {
@@ -96,12 +128,15 @@ export default function BannerSlot({ slot, className = '' }) {
     return () => clearInterval(timerRef.current);
   }, [banners.length, isPaused]);
 
-  // Handle banner click + analytics
+  // Handle banner click and analytics
   const handleClick = async (banner, _e) => {
-    // Record click stat non-blocking
-    fetch(`/api/banners/${banner.id}/click`, {
+    // Record click analytics
+    fetch(`${API_BASE_URL}/banners/${banner.id}/click`, {
       method: 'POST',
-      headers: { 'x-session-id': getBannerSessionId() }
+      credentials: 'include',
+      headers: {
+        'x-session-id': getBannerSessionId()
+      }
     }).catch(() => {});
 
     if (!banner.link_type || banner.link_type === 'none') return;
@@ -117,19 +152,31 @@ export default function BannerSlot({ slot, className = '' }) {
 
     if (banner.link_type === 'coupon') {
       const code = (banner.link_target || '').trim().toUpperCase();
+
       if (code) {
-        try { await navigator.clipboard?.writeText(code); } catch {}
         try {
-          const res = await fetch('/api/discounts/validate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              code,
-              cartTotal: cartSubtotal || 0,
-              channel: mode === 'wholesale' ? 'wholesale' : 'retail'
-            })
-          });
+          await navigator.clipboard?.writeText(code);
+        } catch {}
+
+        try {
+          const res = await fetch(
+            `${API_BASE_URL}/discounts/validate`,
+            {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({
+                code,
+                cartTotal: cartSubtotal || 0,
+                channel: mode === 'wholesale' ? 'wholesale' : 'retail'
+              })
+            }
+          );
+
           const json = await res.json();
+
           if (res.ok && json?.data?.valid) {
             setAppliedCoupon({
               code: json.data.code,
@@ -137,13 +184,23 @@ export default function BannerSlot({ slot, className = '' }) {
               title: json.data.title
             });
           } else {
-            setAppliedCoupon({ code, discountAmount: 0, title: banner.title || code });
+            setAppliedCoupon({
+              code,
+              discountAmount: 0,
+              title: banner.title || code
+            });
           }
         } catch {
-          setAppliedCoupon({ code, discountAmount: 0, title: banner.title || code });
+          setAppliedCoupon({
+            code,
+            discountAmount: 0,
+            title: banner.title || code
+          });
         }
+
         addToast(`Coupon "${code}" applied to your bag!`, 'success');
       }
+
       return;
     }
 
@@ -153,22 +210,30 @@ export default function BannerSlot({ slot, className = '' }) {
     }
 
     if (banner.link_type === 'category') {
-      navigate(`/shop?category=${encodeURIComponent(banner.link_target)}`);
+      navigate(
+        `/shop?category=${encodeURIComponent(banner.link_target)}`
+      );
       return;
     }
 
     if (banner.link_type === 'brand') {
-      navigate(`/shop?brand=${encodeURIComponent(banner.link_target)}`);
+      navigate(
+        `/shop?brand=${encodeURIComponent(banner.link_target)}`
+      );
       return;
     }
 
     if (banner.link_type === 'page') {
-      navigate(banner.link_target.startsWith('/') ? banner.link_target : `/${banner.link_target}`);
+      navigate(
+        banner.link_target.startsWith('/')
+          ? banner.link_target
+          : `/${banner.link_target}`
+      );
       return;
     }
   };
 
-  // Touch Swipe handlers
+  // Touch swipe handlers
   const handleTouchStart = (e) => {
     touchStartX.current = e.touches[0].clientX;
   };
@@ -178,20 +243,30 @@ export default function BannerSlot({ slot, className = '' }) {
   };
 
   const handleTouchEnd = () => {
-    if (!touchStartX.current || !touchEndX.current) return;
+    if (
+      touchStartX.current === null ||
+      touchEndX.current === null
+    ) {
+      return;
+    }
+
     const diff = touchStartX.current - touchEndX.current;
+
     if (diff > 50) {
       // Swiped left -> next
       setCurrentIndex((prev) => (prev + 1) % banners.length);
     } else if (diff < -50) {
-      // Swiped right -> prev
-      setCurrentIndex((prev) => (prev - 1 + banners.length) % banners.length);
+      // Swiped right -> previous
+      setCurrentIndex(
+        (prev) => (prev - 1 + banners.length) % banners.length
+      );
     }
+
     touchStartX.current = null;
     touchEndX.current = null;
   };
 
-  // If no banners and not loading, render NOTHING (zero layout shift, disappears completely)
+  // If no banners and not loading, render nothing
   if (!loading && (!banners || banners.length === 0)) {
     return null;
   }
@@ -199,12 +274,18 @@ export default function BannerSlot({ slot, className = '' }) {
   // Skeleton while loading
   if (loading) {
     return (
-      <div className={`w-full overflow-hidden rounded-md border border-neutral-200 bg-neutral-100 animate-pulse aspect-[3/1] max-md:aspect-[4/3] ${className}`} />
+      <div
+        className={`w-full overflow-hidden rounded-md border border-neutral-200 bg-neutral-100 animate-pulse aspect-[3/1] max-md:aspect-[4/3] ${className}`}
+      />
     );
   }
 
   const currentBanner = banners[currentIndex];
-  const isClickable = currentBanner.link_type && currentBanner.link_type !== 'none';
+
+  if (!currentBanner) return null;
+
+  const isClickable =
+    currentBanner.link_type && currentBanner.link_type !== 'none';
 
   return (
     <div
@@ -216,7 +297,7 @@ export default function BannerSlot({ slot, className = '' }) {
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Banner Media Frame with locked aspect ratios: 3:1 Desktop, 4:3 Mobile */}
+      {/* Banner Media Frame */}
       <div
         className={`w-full aspect-[3/1] max-md:aspect-[4/3] relative overflow-hidden ${
           isClickable ? 'cursor-pointer' : ''
@@ -226,8 +307,12 @@ export default function BannerSlot({ slot, className = '' }) {
         <picture>
           <source
             media="(max-width: 767px)"
-            srcSet={currentBanner.mobile_image || currentBanner.desktop_image}
+            srcSet={
+              currentBanner.mobile_image ||
+              currentBanner.desktop_image
+            }
           />
+
           <img
             src={currentBanner.desktop_image}
             alt={currentBanner.alt || currentBanner.title}
@@ -240,7 +325,7 @@ export default function BannerSlot({ slot, className = '' }) {
           />
         </picture>
 
-        {/* Optional Label Pill (Ad, Offer, Bulk Deal, etc.) */}
+        {/* Optional Label */}
         {currentBanner.label && (
           <div className="absolute top-3 left-3 z-10">
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-semibold tracking-wider uppercase bg-black/80 backdrop-blur-sm text-white shadow-sm border border-white/10">
@@ -250,7 +335,7 @@ export default function BannerSlot({ slot, className = '' }) {
           </div>
         )}
 
-        {/* Link indicator overlay icon on hover */}
+        {/* Link Indicator */}
         {isClickable && (
           <div className="absolute top-3 right-3 z-10 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
             <span className="p-1.5 rounded-full bg-white/90 text-neutral-800 shadow-sm flex items-center justify-center">
@@ -260,7 +345,7 @@ export default function BannerSlot({ slot, className = '' }) {
         )}
       </div>
 
-      {/* Carousel Controls (if 2+ banners) */}
+      {/* Carousel Controls */}
       {banners.length > 1 && (
         <>
           {/* Previous Arrow */}
@@ -268,7 +353,9 @@ export default function BannerSlot({ slot, className = '' }) {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              setCurrentIndex((prev) => (prev - 1 + banners.length) % banners.length);
+              setCurrentIndex(
+                (prev) => (prev - 1 + banners.length) % banners.length
+              );
             }}
             aria-label="Previous banner"
             className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/85 text-neutral-800 hover:bg-white hover:text-black flex items-center justify-center shadow-md border border-neutral-200 transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -281,7 +368,9 @@ export default function BannerSlot({ slot, className = '' }) {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              setCurrentIndex((prev) => (prev + 1) % banners.length);
+              setCurrentIndex(
+                (prev) => (prev + 1) % banners.length
+              );
             }}
             aria-label="Next banner"
             className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/85 text-neutral-800 hover:bg-white hover:text-black flex items-center justify-center shadow-md border border-neutral-200 transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
