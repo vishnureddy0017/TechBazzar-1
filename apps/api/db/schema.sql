@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS products (
   id TEXT PRIMARY KEY,
+  sku TEXT,
+  deleted_at DATETIME,
   name TEXT NOT NULL,
   brand TEXT NOT NULL,
   category TEXT NOT NULL,
