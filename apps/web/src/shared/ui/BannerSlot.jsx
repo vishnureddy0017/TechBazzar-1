@@ -37,7 +37,9 @@ export default function BannerSlot({ slot, className = '' }) {
     let isMounted = true;
     async function loadBanners() {
       try {
-        const res = await fetch(`/api/banners?slot=${encodeURIComponent(slot)}`);
+        const API_URL = import.meta.env.VITE_API_URL?.replace(/\/+$/, '');
+        const res = await fetch(`${API_URL}/api/banners?slot=${encodeURIComponent(slot)}`,
+                                { credentials: 'include' });
         const json = await res.json();
         if (isMounted && json.data) {
           setBanners(json.data);
