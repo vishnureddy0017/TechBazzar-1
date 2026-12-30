@@ -28,6 +28,9 @@ import { getJwtSecret } from './core/middleware/auth.js';
 getJwtSecret();
 
 const app = express();
+// Render runs Express behind a reverse proxy.
+// Trust one proxy hop so rate limiting reads the correct client IP.
+app.set('trust proxy', 1);
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
 
 // Security Headers with Helmet + CSP
