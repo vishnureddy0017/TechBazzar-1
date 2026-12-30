@@ -36,6 +36,60 @@ export const adminApi = {
   getDuplicateGroups: () => apiClient('/admin/products/duplicates'),
   mergeProductGroup: (canonicalId, duplicateIds) => apiClient('/admin/products/merge', { method: 'POST', body: { canonicalId, duplicateIds } }),
   mergeAllDuplicateGroups: () => apiClient('/admin/products/merge-all', { method: 'POST' }),
+  getProductImportStatus: () => apiClient('/admin/product-import/status'),
+  parseProductImportFile: (file, { onUploadProgress } = {}) => {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    if (typeof XMLHttpRequest === 'undefined' || !onUploadProgress) {
+      return apiClient('/admin/product-import/parse', { method: 'POST', body: formData });
+    }
+
+    const apiUrl = import.meta.env.VITE_API_URL?.replace(/\/+$/, '');
+    const baseUrl = apiUrl ? `${apiUrl}/api` : '/api';
+    const url = `${baseUrl}/admin/product-import/parse`;
+
+    return new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url, true);
+      xhr.withCredentials = true;
+
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && typeof onUploadProgress === 'function') {
+          onUploadProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
+        }
+      };
+
+      xhr.onload = () => {
+        let json;
+        try {
+          json = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          json = { data: null, error: xhr.statusText || 'Unknown server response' };
+        }
+        if (xhr.status < 200 || xhr.status >= 300) {
+          resolve({
+            data: json.data ?? null,
+            error: json.error || `Request failed with status ${xhr.status}`,
+            code: json.code,
+            status: xhr.status
+          });
+        } else {
+          resolve({ data: json.data, error: null, status: xhr.status });
+        }
+      };
+
+      xhr.onerror = () => {
+        resolve({
+          data: null,
+          error: "Can't reach the server. Please check your connection and retry.",
+          status: 0
+        });
+      };
+
+      xhr.send(formData);
+    });
+  },
 
   // 4. Inventory
   getInventory: (params = {}) => {

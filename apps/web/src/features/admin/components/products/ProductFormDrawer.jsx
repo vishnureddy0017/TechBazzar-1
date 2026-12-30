@@ -1,6 +1,6 @@
 import React from 'react';
 import { X, AlertTriangle, Image as ImageIcon, Trash2, Plus } from 'lucide-react';
-import { formatINR } from '@shared/utils/formatters';
+import { formatINR, rupeesToPaise } from '@shared/utils/formatters';
 
 export default function ProductFormDrawer({
   isDrawerOpen,
@@ -333,7 +333,7 @@ export default function ProductFormDrawer({
                 <div>
                   <div className="text-[10px] text-[#6B6B6B] uppercase">Gross Profit / Unit</div>
                   <div className="text-sm font-bold text-[#0A0A0A] mt-0.5">
-                    {formatINR(Math.max(0, (Number(form.price) || 0) - (Number(form.costPrice) || 0)))}
+                    {formatINR(rupeesToPaise(Math.max(0, (Number(form.price) || 0) - (Number(form.costPrice) || 0))))}
                   </div>
                 </div>
 

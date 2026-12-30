@@ -30,6 +30,21 @@ export function formatINR(paise, showSymbol = true) {
   return formatMoney(paise, showSymbol);
 }
 
+export function rupeesToPaise(rupees) {
+  if (rupees === undefined || rupees === null || rupees === '') return null;
+  const num = Number(rupees);
+  if (!Number.isFinite(num)) return null;
+  return Math.round(num * 100);
+}
+
+export function paiseToRupees(paise) {
+  if (paise === undefined || paise === null || paise === '') return '';
+  const num = Number(paise);
+  if (!Number.isFinite(num)) return '';
+  const rupees = num / 100;
+  return Number.isInteger(rupees) ? rupees : Number(rupees.toFixed(2));
+}
+
 export function formatDate(dateStr) {
   if (!dateStr) return '';
   try {

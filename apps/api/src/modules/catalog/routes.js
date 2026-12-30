@@ -91,9 +91,11 @@ export function formatProduct(row, user = null, teaserEnabled = null) {
       base.costPrice = row.cost_price || Math.round(basePrice * 0.65);
     }
   } else if (teaserEnabled) {
+    const teaserPaise = t3Price || Math.round(basePrice * 0.8);
+    const teaserRupees = Math.round(teaserPaise / 100);
     base.moq = moq;
-    base.wholesaleTeaserPrice = t3Price || Math.round(basePrice * 0.8);
-    base.wholesaleTeaserText = `Wholesale price from ₹${(t3Price || Math.round(basePrice * 0.8)).toLocaleString('en-IN')} (available after approval)`;
+    base.wholesaleTeaserPrice = teaserPaise;
+    base.wholesaleTeaserText = `Wholesale price from ₹${teaserRupees.toLocaleString('en-IN')} (available after approval)`;
   }
 
   return base;

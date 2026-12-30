@@ -57,6 +57,35 @@ const applyRuntimeSchemaCompatibility = db.transaction(() => {
   ensureColumn('users', 'gstin', 'TEXT');
   ensureColumn('users', 'credit_limit_override', 'INTEGER');
 
+  // Product catalog & wholesale columns required by POST/PATCH /api/admin/products
+  ensureColumn('products', 'cost_price', 'INTEGER DEFAULT 0');
+  ensureColumn('products', 'mrp', 'INTEGER DEFAULT 0');
+  ensureColumn('products', 'gst_rate', 'REAL DEFAULT 18');
+  ensureColumn('products', 'is_tax_inclusive', 'BOOLEAN DEFAULT 1');
+  ensureColumn('products', 'low_stock_threshold', 'INTEGER DEFAULT 3');
+  ensureColumn('products', 'track_inventory', 'BOOLEAN DEFAULT 1');
+  ensureColumn('products', 'allow_backorder', 'BOOLEAN DEFAULT 0');
+  ensureColumn('products', 'supplier', "TEXT DEFAULT 'TechBazaar Direct'");
+  ensureColumn('products', 'status', "TEXT DEFAULT 'active'");
+  ensureColumn('products', 'images', 'TEXT');
+  ensureColumn('products', 'variants', 'TEXT');
+  ensureColumn('products', 'seo', 'TEXT');
+  ensureColumn('products', 'sale_price', 'INTEGER');
+  ensureColumn('products', 'sale_starts_at', 'DATETIME');
+  ensureColumn('products', 'sale_ends_at', 'DATETIME');
+  ensureColumn('products', 'featured_hero', 'BOOLEAN DEFAULT 0');
+  ensureColumn('products', 'moq', 'INTEGER DEFAULT 10');
+  ensureColumn('products', 'pack_size', 'INTEGER DEFAULT 5');
+  ensureColumn('products', 'tier1_qty', 'INTEGER DEFAULT 10');
+  ensureColumn('products', 'tier1_price', 'INTEGER DEFAULT 0');
+  ensureColumn('products', 'tier2_qty', 'INTEGER DEFAULT 50');
+  ensureColumn('products', 'tier2_price', 'INTEGER DEFAULT 0');
+  ensureColumn('products', 'tier3_qty', 'INTEGER DEFAULT 100');
+  ensureColumn('products', 'tier3_price', 'INTEGER DEFAULT 0');
+  ensureColumn('products', 'suggested_retail_price', 'INTEGER DEFAULT 0');
+  ensureColumn('products', 'is_retail_available', 'BOOLEAN DEFAULT 1');
+  ensureColumn('products', 'is_wholesale_available', 'BOOLEAN DEFAULT 1');
+
   // Wholesale group lookup used by authentication.
   db.exec(`
     CREATE TABLE IF NOT EXISTS wholesale_groups (
@@ -166,22 +195,33 @@ try {
   }
 } catch {}
 
-// Apply numbered SQL migrations idempotently
-try {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      id TEXT PRIMARY KEY,
-      applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-  const sqlMigrationPath = path.resolve(__dirname, 'migrations', '002_indexes_and_constraints.sql');
-  if (fs.existsSync(sqlMigrationPath)) {
-    const applied = db.prepare('SELECT id FROM schema_migrations WHERE id = ?').get('002_indexes_and_constraints');
-    if (!applied) {
-      db.exec(fs.readFileSync(sqlMigrationPath, 'utf-8'));
-      db.prepare('INSERT INTO schema_migrations (id) VALUES (?)').run('002_indexes_and_constraints');
+// Apply numbered SQL migrations idempotently and report failures explicitly
+db.exec(`
+  CREATE TABLE IF NOT EXISTS schema_migrations (
+    id TEXT PRIMARY KEY,
+    applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )
+`);
+
+const runSqlMigration = (migrationId, fileName, { required = true } = {}) => {
+  const sqlMigrationPath = path.resolve(__dirname, 'migrations', fileName);
+  if (!fs.existsSync(sqlMigrationPath)) return;
+  const applied = db.prepare('SELECT id FROM schema_migrations WHERE id = ?').get(migrationId);
+  if (applied) return;
+  try {
+    db.exec(fs.readFileSync(sqlMigrationPath, 'utf-8'));
+    db.prepare('INSERT INTO schema_migrations (id) VALUES (?)').run(migrationId);
+    console.log(`Database migration applied: ${migrationId}`);
+  } catch (err) {
+    console.error(`Database migration failed (${migrationId}): ${err.message}`);
+    if (required) {
+      throw err;
     }
   }
-} catch {}
+};
+
+// 003 creates stock_movements and activity_log needed by product CRUD and 002 indexes
+runSqlMigration('003_ensure_product_columns_and_stock_movements', '003_ensure_product_columns_and_stock_movements.sql', { required: true });
+runSqlMigration('002_indexes_and_constraints', '002_indexes_and_constraints.sql', { required: false });
 
 export default db;

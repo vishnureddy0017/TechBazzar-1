@@ -4,6 +4,7 @@ import { validateBody, validateQuery } from '../../../core/middleware/validate.j
 import * as adminSchemas from '../schemas.js';
 import { formatProduct } from '../../../modules/catalog/routes.js';
 import { logActivity } from '../helpers.js';
+import { computeNormalizedName } from './dedupService.js';
 
 const router = Router();
 
@@ -167,89 +168,120 @@ router.post('/products', validateBody(adminSchemas.createProductSchema), (req, r
     return res.status(400).json({ data: null, error: 'Name, price, and category are required.' });
   }
 
-  const id = p.id || `tb-prod-${Date.now()}`;
+  const id = p.id || `tb-prod-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
   const catCode = (p.category || 'GEN').replace(/[^a-zA-Z]/g, '').slice(0, 3).toUpperCase();
-  const sku = p.sku || `TB-${catCode}-${String(Math.floor(1000 + Math.random() * 9000))}`;
-  const costPrice = p.costPrice || Math.round(p.price * 0.65);
-  const mrp = p.mrp || Math.round(p.price * 1.25);
+  const sku = (p.sku && String(p.sku).trim()) || `TB-${catCode}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+  const brand = p.brand ? p.brand.trim() : 'TechBazaar';
+  const normalizedName = computeNormalizedName(p.name.trim(), brand);
+  const price = Math.round(Number(p.price));
+  const costPrice = p.costPrice !== undefined && p.costPrice !== null && p.costPrice !== ''
+    ? Math.round(Number(p.costPrice))
+    : Math.round(price * 0.65);
+  const mrp = p.mrp !== undefined && p.mrp !== null && p.mrp !== ''
+    ? Math.round(Number(p.mrp))
+    : Math.round(price * 1.25);
   const primaryImage = (p.images && p.images[0]) || p.image || '/images/image-1.webp';
   const imagesJson = JSON.stringify(p.images && p.images.length > 0 ? p.images : [primaryImage]);
 
+  const rawPackSize = p.packSize !== undefined ? p.packSize : p.pack_size;
+  const rawTier1Qty = p.tier1Qty !== undefined ? p.tier1Qty : p.tier1_qty;
+  const rawTier1Price = p.tier1Price !== undefined ? p.tier1Price : p.tier1_price;
+  const rawTier2Qty = p.tier2Qty !== undefined ? p.tier2Qty : p.tier2_qty;
+  const rawTier2Price = p.tier2Price !== undefined ? p.tier2Price : p.tier2_price;
+  const rawTier3Qty = p.tier3Qty !== undefined ? p.tier3Qty : p.tier3_qty;
+  const rawTier3Price = p.tier3Price !== undefined ? p.tier3Price : p.tier3_price;
+  const rawSuggestedRetail = p.suggestedRetailPrice !== undefined ? p.suggestedRetailPrice : p.suggested_retail_price;
+
   const moq = p.moq ? Number(p.moq) : 10;
-  const packSize = p.packSize ? Number(p.packSize) : 5;
-  const tier1Qty = p.tier1Qty ? Number(p.tier1Qty) : moq;
-  const tier1Price = p.tier1Price ? Number(p.tier1Price) : Number(p.price);
-  const tier2Qty = p.tier2Qty ? Number(p.tier2Qty) : 50;
-  const tier2Price = p.tier2Price ? Number(p.tier2Price) : Math.round(Number(p.price) * 0.9);
-  const tier3Qty = p.tier3Qty ? Number(p.tier3Qty) : 100;
-  const tier3Price = p.tier3Price ? Number(p.tier3Price) : Math.round(Number(p.price) * 0.8);
-  const suggestedRetail = p.suggestedRetailPrice ? Number(p.suggestedRetailPrice) : mrp;
+  const packSize = rawPackSize ? Number(rawPackSize) : 5;
+  const tier1Qty = rawTier1Qty ? Number(rawTier1Qty) : moq;
+  const tier1Price = rawTier1Price ? Math.round(Number(rawTier1Price)) : price;
+  const tier2Qty = rawTier2Qty ? Number(rawTier2Qty) : 50;
+  const tier2Price = rawTier2Price ? Math.round(Number(rawTier2Price)) : Math.round(price * 0.9);
+  const tier3Qty = rawTier3Qty ? Number(rawTier3Qty) : 100;
+  const tier3Price = rawTier3Price ? Math.round(Number(rawTier3Price)) : Math.round(price * 0.8);
+  const suggestedRetail = rawSuggestedRetail ? Math.round(Number(rawSuggestedRetail)) : mrp;
 
   const insert = db.prepare(`
     INSERT INTO products (
       id, name, brand, category, price, original_price, cost_price, mrp,
-      sku, gst_rate, is_tax_inclusive, stock, low_stock_threshold, track_inventory,
+      sku, normalized_name, gst_rate, is_tax_inclusive, stock, low_stock_threshold, track_inventory,
       allow_backorder, supplier, status, image, images, variants, specs, tags,
       short_description, is_flash_sale, is_trending, is_bestseller, is_new,
       is_recommended, featured_hero, sale_price, sale_starts_at, sale_ends_at, seo,
-      moq, pack_size, tier1_qty, tier1_price, tier2_qty, tier2_price, tier3_qty, tier3_price, suggested_retail_price
+      moq, pack_size, tier1_qty, tier1_price, tier2_qty, tier2_price, tier3_qty, tier3_price,
+      suggested_retail_price, is_retail_available, is_wholesale_available
     ) VALUES (
       ?, ?, ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?, ?, ?, ?, ?
+      ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?
     )
   `);
 
-  insert.run(
-    id,
-    p.name.trim(),
-    p.brand ? p.brand.trim() : 'TechBazaar',
-    p.category,
-    Number(p.price),
-    p.originalPrice ? Number(p.originalPrice) : mrp,
-    costPrice,
-    mrp,
-    sku,
-    p.gstRate !== undefined ? Number(p.gstRate) : 18,
-    p.isTaxInclusive !== false ? 1 : 0,
-    Number(p.stock) || 0,
-    p.lowStockThreshold !== undefined ? Number(p.lowStockThreshold) : 3,
-    p.trackInventory !== false ? 1 : 0,
-    p.allowBackorder ? 1 : 0,
-    p.supplier || 'TechBazaar Direct',
-    p.status || 'active',
-    primaryImage,
-    imagesJson,
-    JSON.stringify(p.variants || []),
-    JSON.stringify(p.specs || {}),
-    JSON.stringify(p.tags || []),
-    p.shortDescription || '',
-    p.isFlashSale ? 1 : 0,
-    p.isTrending ? 1 : 0,
-    p.isBestseller ? 1 : 0,
-    p.isNew ? 1 : 0,
-    p.isRecommended ? 1 : 0,
-    p.featuredHero ? 1 : 0,
-    p.salePrice ? Number(p.salePrice) : null,
-    p.saleStartsAt || null,
-    p.saleEndsAt || null,
-    JSON.stringify(p.seo || {}),
-    moq,
-    packSize,
-    tier1Qty,
-    tier1Price,
-    tier2Qty,
-    tier2Price,
-    tier3Qty,
-    tier3Price,
-    suggestedRetail
-  );
+  try {
+    insert.run(
+      id,
+      p.name.trim(),
+      brand,
+      p.category,
+      price,
+      p.originalPrice ? Math.round(Number(p.originalPrice)) : mrp,
+      costPrice,
+      mrp,
+      sku,
+      normalizedName,
+      p.gstRate !== undefined ? Number(p.gstRate) : 18,
+      p.isTaxInclusive !== false ? 1 : 0,
+      Number(p.stock) || 0,
+      p.lowStockThreshold !== undefined ? Number(p.lowStockThreshold) : 3,
+      p.trackInventory !== false ? 1 : 0,
+      p.allowBackorder ? 1 : 0,
+      p.supplier || 'TechBazaar Direct',
+      p.status || 'active',
+      primaryImage,
+      imagesJson,
+      JSON.stringify(p.variants || []),
+      JSON.stringify(p.specs || {}),
+      JSON.stringify(p.tags || []),
+      p.shortDescription || '',
+      p.isFlashSale ? 1 : 0,
+      p.isTrending ? 1 : 0,
+      p.isBestseller ? 1 : 0,
+      p.isNew ? 1 : 0,
+      p.isRecommended ? 1 : 0,
+      p.featuredHero ? 1 : 0,
+      p.salePrice ? Math.round(Number(p.salePrice)) : null,
+      p.saleStartsAt || null,
+      p.saleEndsAt || null,
+      JSON.stringify(p.seo || {}),
+      moq,
+      packSize,
+      tier1Qty,
+      tier1Price,
+      tier2Qty,
+      tier2Price,
+      tier3Qty,
+      tier3Price,
+      suggestedRetail,
+      p.isRetailAvailable !== false ? 1 : 0,
+      p.isWholesaleAvailable !== false ? 1 : 0
+    );
+  } catch (err) {
+    if (err.code === 'SQLITE_CONSTRAINT_UNIQUE' || /UNIQUE constraint failed: products\.sku/i.test(err.message || '')) {
+      return res.status(409).json({
+        data: null,
+        error: `A product with SKU "${sku}" already exists.`
+      });
+    }
+    throw err;
+  }
 
   // Log stock movement if initial stock > 0
-  if (p.stock > 0) {
+  if (Number(p.stock) > 0) {
     db.prepare(`
       INSERT INTO stock_movements (product_id, quantity_change, stock_before, stock_after, reason, notes)
       VALUES (?, ?, 0, ?, 'restock', 'Initial stock allocation')

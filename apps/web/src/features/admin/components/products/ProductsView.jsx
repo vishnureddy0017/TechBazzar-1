@@ -15,11 +15,12 @@ import {
 } from 'lucide-react';
 import adminApi from '@shared/api/adminApi';
 import productsApi from '@shared/api/productsApi';
-import { formatINR } from '@shared/utils/formatters';
+import { formatINR, rupeesToPaise, paiseToRupees } from '@shared/utils/formatters';
 import useToastStore from '@shared/store/toastStore';
 import ProductFormDrawer from '@features/admin/components/products/ProductFormDrawer';
 import ProductImagePickerModal from '@features/admin/components/products/ProductImagePickerModal';
 import ProductDuplicatesModal from '@features/admin/components/products/ProductDuplicatesModal';
+import ProductImportDialog from '@features/admin/components/products/import/ProductImportDialog';
 
 export default function ProductsView({ initialEditId, onClearInitialEdit }) {
   const addToast = useToastStore((s) => s.addToast);
@@ -60,6 +61,10 @@ export default function ProductsView({ initialEditId, onClearInitialEdit }) {
   const [drawerTab, setDrawerTab] = useState('basic'); // basic, images, pricing, inventory, specs, variants, flags, seo
   const [editingId, setEditingId] = useState(null);
   const [savingProduct, setSavingProduct] = useState(false);
+
+  // AI Product Import State
+  const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
+  const [importSaveCallback, setImportSaveCallback] = useState(null);
 
   // Local Image Gallery Picker
   const [availableImages, setAvailableImages] = useState([]);
@@ -258,6 +263,7 @@ export default function ProductsView({ initialEditId, onClearInitialEdit }) {
 
   // Open Add Product Drawer
   const openAddDrawer = () => {
+    setImportSaveCallback(null);
     setEditingId(null);
     setDrawerTab('basic');
     setForm({
@@ -272,6 +278,12 @@ export default function ProductsView({ initialEditId, onClearInitialEdit }) {
       originalPrice: 1999,
       costPrice: 850,
       mrp: 1999,
+      moq: 10,
+      packSize: 5,
+      tier1Price: 1299,
+      tier2Price: 1199,
+      tier3Price: 1099,
+      suggestedRetailPrice: 1999,
       gstRate: 18,
       isTaxInclusive: true,
       stock: 25,
@@ -296,8 +308,76 @@ export default function ProductsView({ initialEditId, onClearInitialEdit }) {
     setIsDrawerOpen(true);
   };
 
+  // Open AI-Imported Product in Existing ProductFormDrawer
+  const openImportInDrawer = (imported, onSaved) => {
+    setEditingId(null);
+    setImportSaveCallback(() => onSaved || null);
+
+    const specEntries = Object.entries(imported.specs || {}).map(([key, value]) => ({
+      key,
+      value: String(value ?? '')
+    }));
+    const specRows = specEntries.length > 0 ? specEntries : [{ key: '', value: '' }];
+
+    const primaryImage = imported.image || (imported.images && imported.images[0]) || availableImages[0]?.path || '/images/image-151.webp';
+    const images = imported.images && imported.images.length > 0 ? imported.images : [primaryImage];
+
+    // Jump to the first tab needing owner attention
+    let initialTab = 'basic';
+    if (!imported.name || !imported.category || imported.duplicates?.skuConflict) {
+      initialTab = 'basic';
+    } else if (!imported.price || imported.price <= 0 || imported.costPrice === null || imported.mrp === null || imported.gstRate === null) {
+      initialTab = 'pricing';
+    } else if (imported.stock === null || imported.stock === undefined) {
+      initialTab = 'inventory';
+    }
+
+    setDrawerTab(initialTab);
+    setForm({
+      name: imported.name || '',
+      brand: imported.brand || '',
+      category: imported.category || 'Earbuds',
+      sku: imported.sku || '',
+      shortDescription: imported.shortDescription || '',
+      image: primaryImage,
+      images,
+      price: imported.price ?? '',
+      originalPrice: imported.originalPrice ?? imported.mrp ?? '',
+      costPrice: imported.costPrice ?? '',
+      mrp: imported.mrp ?? '',
+      moq: imported.moq ?? 10,
+      packSize: imported.packSize ?? 5,
+      tier1Price: imported.tier1Price ?? imported.price ?? '',
+      tier2Price: imported.tier2Price ?? (imported.price ? Math.round(imported.price * 0.9) : ''),
+      tier3Price: imported.tier3Price ?? (imported.price ? Math.round(imported.price * 0.8) : ''),
+      suggestedRetailPrice: imported.suggestedRetailPrice ?? imported.mrp ?? '',
+      gstRate: imported.gstRate ?? 18,
+      isTaxInclusive: imported.isTaxInclusive !== false,
+      stock: imported.stock ?? 0,
+      lowStockThreshold: imported.lowStockThreshold ?? 3,
+      trackInventory: imported.trackInventory !== false,
+      allowBackorder: Boolean(imported.allowBackorder),
+      supplier: imported.supplier || 'TechBazaar Direct',
+      status: imported.status || 'draft',
+      specs: imported.specs || {},
+      specRows,
+      variants: imported.variants || [],
+      tags: imported.tags || [],
+      isFlashSale: Boolean(imported.isFlashSale),
+      salePrice: imported.salePrice ?? '',
+      isTrending: Boolean(imported.isTrending),
+      isBestseller: Boolean(imported.isBestseller),
+      isNew: Boolean(imported.isNew),
+      isRecommended: Boolean(imported.isRecommended),
+      featuredHero: Boolean(imported.featuredHero),
+      seo: imported.seo || { title: imported.name || '', description: imported.shortDescription || '' }
+    });
+    setIsDrawerOpen(true);
+  };
+
   // Open Edit Product Drawer
   const openEditDrawer = async (id) => {
+    setImportSaveCallback(null);
     setLoading(true);
     const res = await adminApi.getProduct(id);
     setLoading(false);
@@ -311,16 +391,27 @@ export default function ProductsView({ initialEditId, onClearInitialEdit }) {
       const specRows = Object.entries(p.specs || {}).map(([key, value]) => ({ key, value }));
       if (specRows.length === 0) specRows.push({ key: '', value: '' });
 
+      const priceRupees = paiseToRupees(p.price);
+      const mrpRupees = paiseToRupees(p.mrp || p.originalPrice || Math.round(p.price * 1.25));
+      const costRupees = paiseToRupees(p.costPrice || Math.round(p.price * 0.65));
+
       setForm({
         ...p,
-        costPrice: p.costPrice || Math.round(p.price * 0.65),
-        mrp: p.mrp || p.originalPrice || Math.round(p.price * 1.25),
+        price: priceRupees,
+        originalPrice: paiseToRupees(p.originalPrice || p.mrp || Math.round(p.price * 1.25)),
+        costPrice: costRupees,
+        mrp: mrpRupees,
         moq: p.moq || p.wholesale_moq || 10,
         packSize: p.pack_size || p.packSize || 5,
-        tier1Price: p.tier1_price || p.tier1Price || p.price || 999,
-        tier2Price: p.tier2_price || p.tier2Price || Math.round((p.price || 999) * 0.92),
-        tier3Price: p.tier3_price || p.tier3Price || Math.round((p.price || 999) * 0.85),
-        suggestedRetailPrice: p.suggested_retail_price || p.suggestedRetailPrice || p.mrp || Math.round(p.price * 1.3),
+        tier1Price: paiseToRupees(p.tier1_price || p.tier1Price || p.price),
+        tier2Price: paiseToRupees(p.tier2_price || p.tier2Price || Math.round((p.price || 0) * 0.92)),
+        tier3Price: paiseToRupees(p.tier3_price || p.tier3Price || Math.round((p.price || 0) * 0.85)),
+        suggestedRetailPrice: paiseToRupees(p.suggested_retail_price || p.suggestedRetailPrice || p.mrp || Math.round(p.price * 1.3)),
+        salePrice: p.salePrice ? paiseToRupees(p.salePrice) : '',
+        variants: (p.variants || []).map(v => ({
+          ...v,
+          price: v.price !== undefined && v.price !== null ? paiseToRupees(v.price) : priceRupees
+        })),
         images: p.images && p.images.length > 0 ? p.images : [p.image],
         specRows,
         seo: p.seo || { title: p.name, description: p.shortDescription || '' }
@@ -345,22 +436,31 @@ export default function ProductsView({ initialEditId, onClearInitialEdit }) {
       if (r.key.trim()) specsObj[r.key.trim()] = r.value.trim();
     });
 
+    const pricePaise = rupeesToPaise(form.price);
+    const mrpPaise = rupeesToPaise(form.mrp) || Math.round(pricePaise * 1.25);
+    const costPaise = rupeesToPaise(form.costPrice);
+
     const payload = {
       ...form,
       specs: specsObj,
-      price: Number(form.price),
-      costPrice: Number(form.costPrice),
-      mrp: Number(form.mrp),
+      price: pricePaise,
+      originalPrice: rupeesToPaise(form.originalPrice) || mrpPaise,
+      costPrice: costPaise !== null ? costPaise : Math.round(pricePaise * 0.65),
+      mrp: mrpPaise,
       moq: Number(form.moq) || 1,
-      pack_size: Number(form.packSize) || 1,
-      tier1_price: Number(form.tier1Price) || Number(form.price),
-      tier2_price: Number(form.tier2Price) || Math.round(Number(form.price) * 0.92),
-      tier3_price: Number(form.tier3Price) || Math.round(Number(form.price) * 0.85),
-      suggested_retail_price: Number(form.suggestedRetailPrice) || Number(form.mrp),
-      stock: Number(form.stock),
-      lowStockThreshold: Number(form.lowStockThreshold),
+      packSize: Number(form.packSize) || 1,
+      tier1Price: rupeesToPaise(form.tier1Price) || pricePaise,
+      tier2Price: rupeesToPaise(form.tier2Price) || Math.round(pricePaise * 0.92),
+      tier3Price: rupeesToPaise(form.tier3Price) || Math.round(pricePaise * 0.85),
+      suggestedRetailPrice: rupeesToPaise(form.suggestedRetailPrice) || mrpPaise,
+      stock: Number(form.stock) || 0,
+      lowStockThreshold: Number(form.lowStockThreshold) || 3,
       gstRate: Number(form.gstRate),
-      salePrice: form.salePrice ? Number(form.salePrice) : null,
+      salePrice: form.salePrice ? rupeesToPaise(form.salePrice) : null,
+      variants: (form.variants || []).map(v => ({
+        ...v,
+        price: v.price !== undefined && v.price !== null && v.price !== '' ? rupeesToPaise(v.price) : pricePaise
+      })),
       image: form.images[0] || form.image
     };
 
@@ -377,6 +477,10 @@ export default function ProductsView({ initialEditId, onClearInitialEdit }) {
       addToast({ type: 'error', message: res.error });
     } else {
       addToast({ type: 'success', message: editingId ? 'Product updated successfully' : 'Product created successfully' });
+      if (!editingId && importSaveCallback) {
+        importSaveCallback({ id: res.data?.id, sku: res.data?.sku });
+        setImportSaveCallback(null);
+      }
       setIsDrawerOpen(false);
       loadProducts();
     }
@@ -419,6 +523,8 @@ export default function ProductsView({ initialEditId, onClearInitialEdit }) {
     let val = bulkValue;
     if (bulkAction === 'mark_flag') {
       val = { flag: bulkValue, enabled: true };
+    } else if (bulkAction === 'adjust_price_amount') {
+      val = rupeesToPaise(bulkValue) || 0;
     }
 
     const res = await adminApi.bulkAction({
@@ -497,6 +603,14 @@ export default function ProductsView({ initialEditId, onClearInitialEdit }) {
             <Download className="w-3.5 h-3.5" />
             Export CSV
           </a>
+
+          <button
+            onClick={() => setIsImportDialogOpen(true)}
+            className="px-3.5 py-1.5 rounded-lg border border-[#0A0A0A] bg-gradient-to-r from-neutral-50 to-white text-[#0A0A0A] hover:bg-[#0A0A0A] hover:from-[#0A0A0A] hover:to-[#0A0A0A] hover:text-white text-xs font-mono uppercase tracking-wider flex items-center gap-1.5 transition-all font-semibold shadow-xs"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-accent" />
+            Import with AI
+          </button>
 
           <button
             onClick={openAddDrawer}
@@ -917,6 +1031,13 @@ export default function ProductsView({ initialEditId, onClearInitialEdit }) {
           </tbody>
         </table>
       </div>
+
+      <ProductImportDialog
+        isOpen={isImportDialogOpen}
+        onClose={() => setIsImportDialogOpen(false)}
+        onOpenInProductForm={openImportInDrawer}
+        onProductsImported={loadProducts}
+      />
 
       <ProductFormDrawer
         isDrawerOpen={isDrawerOpen}
