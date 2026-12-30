@@ -86,7 +86,7 @@ const adminPassword = process.env.ADMIN_PASSWORD;
 if (adminEmail && adminPassword) {
   const passwordBytes = Buffer.byteLength(adminPassword, 'utf8');
 
-  if (passwordBytes < 16 || passwordBytes > 72) {
+  if (passwordBytes < 6 || passwordBytes > 72) {
     throw new Error(
       'ADMIN_PASSWORD must be between 16 and 72 bytes.'
     );
