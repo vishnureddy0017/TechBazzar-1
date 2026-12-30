@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { DB_PATH } from '../config/paths.js';
+import bcrypt from 'bcryptjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,6 +75,87 @@ const applyRuntimeSchemaCompatibility = db.transaction(() => {
 applyRuntimeSchemaCompatibility();
 
 console.log('Database compatibility migration completed.');
+
+
+// Admin-only bootstrap.
+// Runs AFTER schema migrations have created the required columns.
+
+const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+const adminPassword = process.env.ADMIN_PASSWORD;
+
+if (adminEmail && adminPassword) {
+  const passwordBytes = Buffer.byteLength(adminPassword, 'utf8');
+
+  if (passwordBytes < 16 || passwordBytes > 72) {
+    throw new Error(
+      'ADMIN_PASSWORD must be between 16 and 72 bytes.'
+    );
+  }
+
+  const alreadyBootstrapped = db.prepare(
+    'SELECT value FROM settings WHERE key = ?'
+  ).get('admin_bootstrap_completed');
+
+  if (!alreadyBootstrapped) {
+    const adminName =
+      process.env.ADMIN_NAME || 'TechBazaar Administrator';
+
+    const bootstrapAdmin = db.transaction(() => {
+      const otherAdmin = db.prepare(`
+        SELECT id, email
+        FROM users
+        WHERE role = 'admin'
+          AND LOWER(email) != ?
+        LIMIT 1
+      `).get(adminEmail);
+
+      if (otherAdmin) {
+        return { status: 'conflict' };
+      }
+
+      const passwordHash = bcrypt.hashSync(adminPassword, 12);
+
+      db.prepare(`
+        INSERT INTO users (
+          email,
+          password_hash,
+          name,
+          role,
+          must_change_password,
+          token_version
+        )
+        VALUES (?, ?, ?, 'admin', 0, 0)
+        ON CONFLICT(email) DO UPDATE SET
+          password_hash = excluded.password_hash,
+          name = excluded.name,
+          role = 'admin',
+          must_change_password = 0,
+          token_version = COALESCE(users.token_version, 0) + 1
+      `).run(adminEmail, passwordHash, adminName);
+
+      db.prepare(`
+        INSERT INTO settings (key, value)
+        VALUES (?, ?)
+      `).run('admin_bootstrap_completed', adminEmail);
+
+      return { status: 'created_or_updated' };
+    });
+
+    const result = bootstrapAdmin();
+
+    if (result.status === 'conflict') {
+      console.error(
+        'Admin bootstrap skipped: a different admin account already exists.'
+      );
+    } else {
+      console.log(
+        `Admin bootstrap completed for ${adminEmail}.`
+      );
+    }
+  } else {
+    console.log('Admin bootstrap already completed.');
+  }
+}
 
 
 // Ensure token_version column exists for session invalidation on password change
