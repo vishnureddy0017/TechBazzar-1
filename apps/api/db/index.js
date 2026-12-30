@@ -22,6 +22,60 @@ db.pragma('foreign_keys = ON');
 const schema = fs.readFileSync(schemaPath, 'utf-8');
 db.exec(schema);
 
+// Runtime schema compatibility migration.
+// Additive only: does not delete existing records.
+
+const ensureColumn = (table, column, definition) => {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+
+  if (!columns.some((item) => item.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    console.log(`Database migration: added ${table}.${column}`);
+  }
+};
+
+const applyRuntimeSchemaCompatibility = db.transaction(() => {
+  // Branding settings
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
+  `);
+
+  // Banner audience support
+  ensureColumn('banners', 'audience', "TEXT DEFAULT 'both'");
+
+  // Authentication and wholesale user fields
+  ensureColumn('users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('users', 'token_version', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('users', 'buyer_type', "TEXT DEFAULT 'retail'");
+  ensureColumn('users', 'wholesale_status', "TEXT DEFAULT 'none'");
+  ensureColumn('users', 'group_id', 'INTEGER');
+  ensureColumn('users', 'business_name', 'TEXT');
+  ensureColumn('users', 'gstin', 'TEXT');
+  ensureColumn('users', 'credit_limit_override', 'INTEGER');
+
+  // Wholesale group lookup used by authentication.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS wholesale_groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      extra_discount_percent REAL DEFAULT 0,
+      credit_limit INTEGER DEFAULT 0,
+      payment_terms TEXT DEFAULT 'prepaid',
+      min_order_value INTEGER DEFAULT 0,
+      free_shipping_threshold INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+});
+
+applyRuntimeSchemaCompatibility();
+
+console.log('Database compatibility migration completed.');
+
+
 // Ensure token_version column exists for session invalidation on password change
 try {
   const userCols = db.prepare("PRAGMA table_info('users')").all();
