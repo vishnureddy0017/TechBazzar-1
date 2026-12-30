@@ -58,11 +58,12 @@ app.use(helmet({
 const allowedOrigins = [
   CLIENT_URL,
   'https://tech-bazzar-1.vercel.app',
+  'https://techbazzar-96el.onrender.com',
   'http://localhost:5173',
   'http://localhost:4173'
 ];
 
-app.use(cors({
+app.use('/api',cors({
   origin: (origin, callback) => {
     // Allow requests without an Origin header (health checks, server-to-server)
     if (!origin) {
